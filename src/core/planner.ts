@@ -1,7 +1,7 @@
 // 計画フェーズの判定（§2.1）：印を付けた組の間の「移動＋入場余裕」ブロックと衝突チェック。
 //   会場を出る時刻 ＝ 次の組の開演 − 移動時間 − 入場の余裕
 import { indexTimetable, venueById, type TimetableIndex } from './city';
-import { arrivalDeadline, fillRate, regLevel, type RegLevel } from './regulation';
+import { crowdAt, fillRate, regLevel, type CrowdAct, type RegLevel } from './regulation';
 import { planTravelTime } from './travel';
 import type { Act, City, LocId, Plan, Rules, Timetable } from './types';
 
@@ -37,10 +37,35 @@ export function planLevel(ctx: Ctx, act: Act): RegLevel {
   return regLevel(fillRate(act, v, act.popularity, ctx.rules), ctx.rules);
 }
 
-/** 計画時点の到着締め切り */
+const deadlineCache = new WeakMap<Ctx, Map<string, number>>();
+
+/** 計画時点の到着締め切り（タイテどおりの時刻・揺らぎ前の人気度で見積もる） */
 export function planDeadline(ctx: Ctx, act: Act): number {
-  const prev = ctx.idx.prev.get(act.id);
-  return arrivalDeadline(act.start, act.end, planLevel(ctx, act), prev?.start, ctx.rules);
+  let m = deadlineCache.get(ctx);
+  if (!m) deadlineCache.set(ctx, (m = new Map()));
+  let d = m.get(act.id);
+  if (d === undefined) m.set(act.id, (d = crowdDeadline(ctx, act, (a) => a)));
+  return d;
+}
+
+/**
+ * 混雑の見積もりから出す到着の締め切り：開演までに会場に入っていられる最後の時刻。
+ * 開演5分前に空いていればそれ。混むなら、見積もりの混雑が (満員 − 余裕) を下回る最後の時刻
+ * （前の組の終演直後の入れ替えや、ラスト1曲で抜ける人の波も効く）。
+ */
+export function crowdDeadline(ctx: Ctx, act: Act, timesOf: (a: Act) => { start: number; end: number }, cancelled: string[] = []): number {
+  const r = ctx.rules.regulation;
+  const v = venueById(ctx.city, act.venueId)!;
+  const cas: CrowdAct[] = (ctx.idx.byVenue.get(act.venueId) ?? [])
+    .filter((a) => !cancelled.includes(a.id))
+    .map((a) => {
+      const tm = timesOf(a);
+      return { start: tm.start, end: tm.end, songs: a.songs, fill: fillRate({ ...a, ...tm }, v, a.popularity, ctx.rules) };
+    });
+  const start = timesOf(act).start;
+  const thr = r.fullAt - r.planMargin;
+  for (let t = start - r.normalMargin; t >= start - 180; t--) if (crowdAt(cas, t, ctx.rules) < thr) return t;
+  return start - 180;
 }
 
 export function startTimeOf(plan: Plan, rules: Rules): number {

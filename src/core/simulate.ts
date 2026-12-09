@@ -5,9 +5,8 @@
 // プレイヤーの選択に関係なく、同じシードなら同じ当日展開になる。
 import { venueById } from './city';
 import { generateTroubles, troubleDef, type TroubleEffect, type TroubleInstance, type TroubleOption } from './trouble';
-import { closureOf, activeClosure, entryCutoff, fillRate, regLevel, type Closure } from './regulation';
-import { lastSongStart, planLevel, restDuration, startTimeOf, type Ctx } from './planner';
-import { arrivalDeadline } from './regulation';
+import { crowdAt, fillRate, type CrowdAct } from './regulation';
+import { crowdDeadline, lastSongStart, planLevel, restDuration, startTimeOf, type Ctx } from './planner';
 import { hashRand } from './rng';
 import { planTravelTime, stairFloors, travelTime } from './travel';
 import type { Act, LocId, Plan } from './types';
@@ -43,7 +42,7 @@ export type Choice = EarlyLeaveChoice | RegulatedChoice | CancelChoice | (string
 
 export type Decision =
   | { kind: 'earlyLeave'; actId: string; nextActId: string; options: EarlyLeaveChoice[] }
-  | { kind: 'regulated'; venueId: string; actId: string; planBActId?: string; waitActId?: string; options: RegulatedChoice[] }
+  | { kind: 'regulated'; venueId: string; actId: string; planBActId?: string; options: RegulatedChoice[] }
   | { kind: 'cancelled'; actId: string; planBActId?: string; options: CancelChoice[] }
   | { kind: 'trouble'; index: number; defId: string; options: string[] };
 
@@ -69,6 +68,7 @@ export type SimEvent = { t: number } & (
   | { type: 'restEnd' }
   | { type: 'decision'; decision: Decision }
   | { type: 'choice'; choice: Choice }
+  | { type: 'goTo'; venueId: string; stay: boolean }
   | { type: 'end' }
 );
 
@@ -80,7 +80,8 @@ export type World = {
   times: Record<string, { start: number; end: number }>; // 押し・巻き後
   popularity: Record<string, number>; // 揺らぎ後
   shifts: Shift[];
-  closures: Record<string, Closure[]>; // 会場ごとの締め出し区間
+  /** 会場ごとの混雑（day.start からの1分ごと。1.0 以上は満員で入れない） */
+  crowd: Record<string, number[]>;
   troubles: TroubleInstance[];
   /** 出演キャンセル：actId → 告知時刻 */
   cancelled: Record<string, number>;
@@ -109,6 +110,10 @@ export type SimState = {
   stayCommitted: string | null;
   earlyAsked: string[];
   waitingFor: string | null;
+  /** 規制で一度弾かれた（もう割り込みで聞かない）組 */
+  regAsked: string[];
+  /** プレイヤーが当日に選んだ行き先（着いたら入る） */
+  manualTo: string | null;
   /** トラブルの効果（時間つき） */
   effects: ActiveEffect[];
   /** スマホなし：押し巻き・キャンセルの告知が届かない（現地で気づくまで） */
@@ -161,21 +166,23 @@ export function buildWorld(ctx: Ctx, seed: number, troublesOverride?: TroubleIns
   const times: World['times'] = {};
   for (const a of ctx.tt.acts) times[a.id] = shiftedTimes(ctx, a, shifts);
 
-  const closures: Record<string, Closure[]> = {};
+  const crowd: Record<string, number[]> = {};
   for (const [vid, list] of idx.byVenue) {
     const v = venueById(city, vid)!;
-    closures[vid] = [];
-    list.forEach((a, i) => {
-      if (a.id in cancelled) return; // キャンセルの組には客が集まらない
-      const tm = times[a.id];
-      const lv = regLevel(fillRate({ ...a, ...tm }, v, popularity[a.id], rules), rules);
-      const prevStart = i > 0 ? times[list[i - 1].id].start : undefined;
-      const c = closureOf(a.id, tm.start, tm.end, lv, prevStart, rules);
-      if (c) closures[vid].push(c);
-    });
+    const cas: CrowdAct[] = list
+      .filter((a) => !(a.id in cancelled)) // キャンセルの組には客が集まらない
+      .map((a) => ({ ...times[a.id], songs: a.songs, fill: fillRate({ ...a, ...times[a.id] }, v, popularity[a.id], rules) }));
+    const arr: number[] = [];
+    for (let t = rules.day.start; t <= rules.day.end + 30; t++) {
+      // 5分ごとに少し揺れる（読み切れない）
+      const noise = (2 * hashRand(seed, 'crowd', vid, Math.floor(t / 5)) - 1) * rules.regulation.crowdNoise;
+      const c = crowdAt(cas, t, rules);
+      arr.push(c > 0 ? Math.max(0, c + noise) : 0);
+    }
+    crowd[vid] = arr;
   }
   const dayEnd = Math.min(rules.day.end, Math.max(...Object.values(times).map((x) => x.end)));
-  return { times, popularity, shifts, closures, troubles, cancelled, dayEnd };
+  return { times, popularity, shifts, crowd, troubles, cancelled, dayEnd };
 }
 
 function shiftedTimes(ctx: Ctx, a: Act, shifts: Shift[]): { start: number; end: number } {
@@ -215,6 +222,8 @@ export function createSim(ctx: Ctx, plan: Plan, opts: SimOptions = {}): { ctx: S
     stayCommitted: null,
     earlyAsked: [],
     waitingFor: null,
+    regAsked: [],
+    manualTo: null,
     effects: [],
     noNews: false,
     troublesFired: world.troubles.map(() => false),
@@ -236,19 +245,19 @@ export function knownTimes(ctx: SimCtx, s: SimState, actId: string): { start: nu
 }
 
 function knownDeadline(ctx: SimCtx, s: SimState, act: Act): number {
-  const kt = knownTimes(ctx, s, act.id);
-  const prev = ctx.idx.prev.get(act.id);
-  const prevStart = prev ? knownTimes(ctx, s, prev.id).start : undefined;
-  return arrivalDeadline(kt.start, kt.end, planLevel(ctx, act), prevStart, ctx.rules);
+  return crowdDeadline(ctx, act, (x) => knownTimes(ctx, s, x.id), s.cancelKnown);
 }
 
-/** 実際の入場締め切り（揺らぎ後の人気度・押し巻き後の時刻） */
-function actualCutoff(ctx: SimCtx, act: Act): number {
-  const tm = ctx.world.times[act.id];
-  const v = venueById(ctx.city, act.venueId)!;
-  const lv = regLevel(fillRate({ ...act, ...tm }, v, ctx.world.popularity[act.id], ctx.rules), ctx.rules);
-  const prev = ctx.idx.prev.get(act.id);
-  return entryCutoff(tm.start, tm.end, lv, prev ? ctx.world.times[prev.id].start : undefined, ctx.rules);
+/** 時刻 t の会場の混雑（1.0 以上は満員） */
+export function crowdOf(ctx: SimCtx, vid: string, t: number): number {
+  const arr = ctx.world.crowd[vid];
+  if (!arr) return 0;
+  const i = Math.round(t) - ctx.rules.day.start;
+  return arr[Math.max(0, Math.min(arr.length - 1, i))];
+}
+
+export function isFull(ctx: SimCtx, vid: string, t: number): boolean {
+  return crowdOf(ctx, vid, t) >= ctx.rules.regulation.fullAt;
 }
 
 function playingAt(ctx: SimCtx, venueId: string, t: number): Act | undefined {
@@ -445,6 +454,7 @@ function decide(ctx: SimCtx, s: SimState, emit: Emit): boolean {
     }
   }
 
+  if (s.manualTo) return decideManual(ctx, s, emit, s.manualTo);
   if (a.kind === 'inside') return decideInside(ctx, s, emit, a.venueId);
   const outTrouble = pendingTrouble(ctx, s, 'outside');
   if (outTrouble >= 0) {
@@ -454,6 +464,11 @@ function decide(ctx: SimCtx, s: SimState, emit: Emit): boolean {
   return decideOutside(ctx, s, emit, a.at);
 
   function decideInside(ctx: SimCtx, s: SimState, emit: Emit, vid: string): boolean {
+    // 「この組を最後まで観る」と決めたら、その組が終わるまでは動かない
+    if (s.stayCommitted) {
+      if (s.t < knownTimes(ctx, s, s.stayCommitted).end) return false;
+      s.stayCommitted = null;
+    }
     const playing = playingAt(ctx, vid, s.t);
     const nx = nextTarget(ctx, s, playing?.id);
     if (!nx || nx.act.venueId === vid) return false; // 居座り
@@ -504,7 +519,8 @@ function decide(ctx: SimCtx, s: SimState, emit: Emit): boolean {
     // もう間に合わない組は諦める（規制ありは開演までに着けないなら、規制なしは終演までに着けないなら）
     const kt = knownTimes(ctx, s, nx.act.id);
     const arrive = s.t + knownTravel(ctx, s, at, nx.act.venueId);
-    const latest = planLevel(ctx, nx.act) === 0 ? kt.end - 1 : kt.start;
+    // 規制の恐れがある組は開演までに着けないなら諦める。ただし会場の前にもう居るなら、空くのを終演まで待てる
+    const latest = planLevel(ctx, nx.act) === 0 || nx.act.venueId === at ? kt.end - 1 : kt.start;
     if (arrive > latest) {
       nx.tg.status = 'missed';
       return true;
@@ -529,35 +545,61 @@ function decide(ctx: SimCtx, s: SimState, emit: Emit): boolean {
   }
 }
 
+/** プレイヤーが選んだ行き先へ向かい、着いたら今やっている（次の）組に入る */
+function decideManual(ctx: SimCtx, s: SimState, emit: Emit, vid: string): boolean {
+  const a = s.activity;
+  if (a.kind === 'inside' && a.venueId === vid) {
+    s.manualTo = null;
+    return true;
+  }
+  if (a.kind === 'inside' || (a.kind === 'outside' && a.at !== vid)) {
+    depart(ctx, s, emit, vid);
+    return true;
+  }
+  if (a.kind !== 'outside') return false;
+  s.manualTo = null;
+  const act = actToJoin(ctx, s, vid);
+  if (!act) return true;
+  let tg = target(s, act.id);
+  if (!tg) {
+    tg = { actId: act.id, mark: 'none', status: 'pending' };
+    s.targets.push(tg);
+  } else if (tg.status !== 'pending') tg.status = 'pending';
+  return tryEnter(ctx, s, emit, vid, { tg, act });
+}
+
+/** その会場で今やっている組、なければ次に始まる組（知っている時刻で） */
+function actToJoin(ctx: SimCtx, s: SimState, vid: string): Act | undefined {
+  return (ctx.idx.byVenue.get(vid) ?? []).find((x) => !s.cancelKnown.includes(x.id) && knownTimes(ctx, s, x.id).end > s.t);
+}
+
 function tryEnter(ctx: SimCtx, s: SimState, emit: Emit, vid: string, nx: { tg: Target; act: Act }): boolean {
   const { rules } = ctx;
-  const closure = activeClosure(s.t, ctx.world.closures[vid] ?? []);
-  if (closure) {
-    if (closure.until <= actualCutoff(ctx, nx.act)) {
-      // 前の組の規制が終われば目当ての組には入れる → 外で待つ
+  if (isFull(ctx, vid, s.t)) {
+    const tm = ctx.world.times[nx.act.id];
+    const other = playingAt(ctx, vid, s.t);
+    // 別の組の演奏中で満員なだけなら、その組の終演（客の入れ替え）まで外で待つ
+    // 目当ての組より前の組の客で混んでいるだけなら、その組の終演（入れ替え）まで外で待つ
+    const firstUp = (ctx.idx.byVenue.get(vid) ?? []).find((x) => !s.cancelKnown.includes(x.id) && ctx.world.times[x.id].end > s.t);
+    const quiet = (other && other.id !== nx.act.id && s.t < tm.start) || (firstUp && firstUp.id !== nx.act.id) || s.regAsked.includes(nx.act.id);
+    if (quiet) {
       if (s.waitingFor !== nx.act.id) {
         s.waitingFor = nx.act.id;
         emit({ t: s.t, type: 'waitOutside', venueId: vid, actId: nx.act.id });
       }
       return false;
     }
-    // 弾かれた。次に入れるようになるまでの同じ会場の目当ても、まとめて弾かれる
-    const open = earliestOpen(ctx, vid, s.t);
-    for (const tg of s.targets) {
-      const act = ctx.idx.byId.get(tg.actId)!;
-      if (tg.status === 'pending' && act.venueId === vid && actualCutoff(ctx, act) < open) tg.status = 'rejected';
-    }
+    // 弾かれた：プランB／入れ替えを待つ／休む
+    s.regAsked.push(nx.act.id);
     nx.tg.status = 'rejected';
     s.rejections++;
     s.waitingFor = null;
     emit({ t: s.t, type: 'regulated', venueId: vid, actId: nx.act.id });
     const planB = findPlanB(ctx, s, vid);
-    const waitAct = findWaitAct(ctx, vid, open);
     const options: RegulatedChoice[] = [];
     if (planB) options.push('planB');
-    if (waitAct) options.push('wait');
-    options.push('rest');
-    raise(s, emit, { kind: 'regulated', venueId: vid, actId: nx.act.id, planBActId: planB?.id, waitActId: waitAct?.id, options });
+    options.push('wait', 'rest');
+    raise(s, emit, { kind: 'regulated', venueId: vid, actId: nx.act.id, planBActId: planB?.id, options });
     return true;
   }
   if (s.money < rules.money.drink) {
@@ -588,19 +630,6 @@ function findPlanB(ctx: SimCtx, s: SimState, from: LocId): Act | undefined {
   return best?.act;
 }
 
-/** 会場の規制が解けて新規入場できるようになる最初の時刻 */
-export function earliestOpen(ctx: SimCtx, vid: string, t: number): number {
-  const cl = ctx.world.closures[vid] ?? [];
-  let e = t;
-  for (let c = activeClosure(e, cl); c; c = activeClosure(e, cl)) e = c.until;
-  return e;
-}
-
-/** その場で待つ：規制が解けたあとに入れる最初の組 */
-function findWaitAct(ctx: SimCtx, vid: string, open: number): Act | undefined {
-  return (ctx.idx.byVenue.get(vid) ?? []).find((a) => ctx.world.times[a.id].end > open && actualCutoff(ctx, a) >= open);
-}
-
 function account(ctx: SimCtx, s: SimState) {
   const r = ctx.rules.stamina;
   const a = s.activity;
@@ -624,7 +653,7 @@ function finalizeTargets(ctx: SimCtx, s: SimState, all: boolean) {
     if (tg.status !== 'pending' && tg.status !== 'backup') continue;
     if (!all && ctx.world.times[tg.actId].end > s.t) continue;
     if (tg.actId in ctx.world.cancelled) tg.status = 'cancelled';
-    else if (tg.status === 'pending') tg.status = s.watched[tg.actId]?.length ? 'done' : 'missed';
+    else if (tg.status === 'pending') tg.status = s.watched[tg.actId]?.length ? 'done' : s.regAsked.includes(tg.actId) ? 'rejected' : 'missed';
   }
 }
 
@@ -715,6 +744,41 @@ export function step(ctx: SimCtx, state: SimState, dt: number): { state: SimStat
   return { state: s, events };
 }
 
+/**
+ * 当日の行き先を自分で変える（地図の会場から）。
+ * 別の会場：今いる場所を出てそこへ向かい、着いたら今やっている（次の）組に入る。予定はそのあとで再開する。
+ * 今いる会場：今の組を最後まで観る（予定のために途中で抜けない）。
+ */
+export function goTo(ctx: SimCtx, state: SimState, venueId: string): { state: SimState; events: SimEvent[] } {
+  if (state.decision || state.finished) return { state, events: [] };
+  const s = structuredClone(state);
+  const events: SimEvent[] = [];
+  const emit: Emit = (e) => {
+    events.push(e);
+    s.log.push(e);
+  };
+  const a = s.activity;
+  if (a.kind === 'inside' && a.venueId === venueId) {
+    const p = playingAt(ctx, venueId, s.t) ?? actToJoin(ctx, s, venueId);
+    if (p) {
+      let tg = target(s, p.id);
+      if (!tg) s.targets.push((tg = { actId: p.id, mark: 'none', status: 'pending' }));
+      s.stayCommitted = p.id;
+      s.leaveAt = null;
+    }
+    emit({ t: s.t, type: 'goTo', venueId, stay: true });
+    return { state: s, events };
+  }
+  s.manualTo = venueId;
+  s.waitingFor = null;
+  s.leaveAt = null;
+  s.stayCommitted = null;
+  emit({ t: s.t, type: 'goTo', venueId, stay: false });
+  // 休憩中なら切り上げる（回復はそこまで）
+  if (a.kind === 'resting') s.activity = { kind: 'outside', at: a.at };
+  return { state: s, events };
+}
+
 /** 割り込みに答える */
 export function choose(ctx: SimCtx, state: SimState, choice: Choice): { state: SimState; events: SimEvent[] } {
   const d = state.decision;
@@ -739,10 +803,9 @@ export function choose(ctx: SimCtx, state: SimState, choice: Choice): { state: S
     else s.stayCommitted = d.actId;
   } else if (choice === 'planB' && d.planBActId) {
     target(s, d.planBActId)!.status = 'pending';
-  } else if (choice === 'wait' && d.waitActId) {
-    const tg = target(s, d.waitActId);
-    if (tg) tg.status = 'pending';
-    else s.targets.push({ actId: d.waitActId, mark: 'none', status: 'pending' });
+  } else if (choice === 'wait' && d.kind === 'regulated') {
+    // 入れ替えを待つ：その組が終わるまで外で粘る。空いたら入る
+    target(s, d.actId)!.status = 'pending';
   } else if (choice === 'rest') {
     startRest(ctx, s, emit, false);
   }

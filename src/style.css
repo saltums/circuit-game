@@ -157,3 +157,8 @@ html, body {
 .legend { display: flex; align-items: center; gap: 4px; }
 .legend i { display: inline-block; width: 12px; height: 10px; border-radius: 2px; margin-left: 6px; }
 .legend i.thin { height: 4px; }
+.vgo { display: flex; flex-direction: column; align-items: center; gap: 2px; min-height: 52px; padding: 6px; border: 0; border-radius: 12px; background: #e94560; color: #fff; font: inherit; }
+.vgo b { font-size: 15px; }
+.vgo small { font-size: 11px; opacity: 0.9; }
+.vgo.full { background: #7a2b3a; }
+.vgo:disabled { background: #2d3240; color: var(--dim); }

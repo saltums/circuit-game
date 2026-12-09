@@ -18,4 +18,5 @@ export const CALM: Rules = {
   shifts: { ...RULES.shifts, countMax: 0 },
   troubles: { ...RULES.troubles, countWeights: [1, 0, 0] },
   travel: { ...RULES.travel, elevatorWaitMax: 0, elevatorPlanWait: 0 },
+  regulation: { ...RULES.regulation, crowdNoise: 0 },
 };

@@ -34,7 +34,7 @@ function describe(ctx: SimCtx, s: SimState, d: Decision): { title: string; text:
     const a = ctx.idx.byId.get(d.actId)!;
     const opts: Opt[] = d.options.map((o) =>
       o === 'planB' ? { choice: o, icon: OPTION_ICON.planB, label: 'プランBへ', sub: d.planBActId && actLabel(ctx, s, d.planBActId) }
-      : o === 'wait' ? { choice: o, icon: OPTION_ICON.wait, label: 'その場で待つ', sub: d.waitActId && `次は ${actLabel(ctx, s, d.waitActId)}` }
+      : o === 'wait' ? { choice: o, icon: OPTION_ICON.wait, label: '入れ替えを待つ', sub: '出てくる人を待つ。入れる保証なし' }
       : { choice: o, icon: OPTION_ICON.rest, label: '休む', sub: '30分・体力+40' },
     );
     return { title: '⛔ 入場規制', text: `${vname(ctx, d.venueId)}は満員。${a.name} に入れない。`, opts };
@@ -88,13 +88,15 @@ export function toastText(ctx: SimCtx, e: SimEvent): { text: string; tone: 'info
     case 'cancel':
       return { text: `✖ ${name(e.actId)} 出演キャンセル`, tone: 'bad' };
     case 'waitOutside':
-      return { text: `⏳ ${vname(ctx, e.venueId)} 規制中。外で待つ`, tone: 'warn' };
+      return { text: `⏳ ${vname(ctx, e.venueId)} 満員。空くのを外で待つ`, tone: 'warn' };
     case 'noMoney':
       return { text: `💸 ドリンク代が足りない`, tone: 'bad' };
     case 'skip':
       return { text: `↷ ${name(e.actId)} は見送り`, tone: 'info' };
     case 'restStart':
       return e.forced ? { text: `🥵 体力切れ。強制休憩（〜${fmtTime(e.until)}）`, tone: 'bad' } : null;
+    case 'goTo':
+      return { text: e.stay ? `🙌 ${vname(ctx, e.venueId)}でこの組を最後まで観る` : `🚶 ${vname(ctx, e.venueId)}へ向かう`, tone: 'info' };
     case 'enter':
       return { text: `🍺 ${vname(ctx, e.venueId)} に入場 −¥${e.cost}`, tone: 'good' };
     default:
@@ -122,15 +124,3 @@ export function activityText(ctx: SimCtx, s: SimState): string {
   return s.waitingFor ? `⏳ ${vname(ctx, a.at)}の前で待機` : `🚏 ${vname(ctx, a.at)}`;
 }
 
-/** 会場ごとの混雑（今やっている組か、15分以内に始まる組の充足率） */
-export function crowdNow(ctx: SimCtx, t: number): Record<string, number> {
-  const out: Record<string, number> = {};
-  for (const v of ctx.city.venues) {
-    const a = (ctx.idx.byVenue.get(v.id) ?? []).find((x) => {
-      const tm = ctx.world.times[x.id];
-      return tm.start - 15 <= t && t < tm.end && !(x.id in ctx.world.cancelled);
-    });
-    out[v.id] = a ? fillRate({ ...a, ...ctx.world.times[a.id] }, v, ctx.world.popularity[a.id], ctx.rules) : 0;
-  }
-  return out;
-}

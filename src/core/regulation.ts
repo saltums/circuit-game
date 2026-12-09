@@ -64,3 +64,27 @@ export function activeClosure(t: number, closures: Closure[]): Closure | null {
   }
   return best;
 }
+
+// ---------- 入れ替えの波（当日の実際の混雑） ----------
+//   開演 rampMinutes 前から、その組の客が直線的に集まってくる（充足率 f まで）。
+//   演奏中は f。ラスト1曲で次へ移る人が抜け、f×(1−lastSongDrain) に下がる。
+//   演奏中に次の組の客が集まり始めた分は overlapShare だけ上乗せ（一部はもう中にいる）。
+//   終演で客がどっと出るので、次の組の集まり具合まで一気に下がる → その直後は入りやすい。
+//   混雑が fullAt 以上のあいだは新規入場できない（中にいる人は影響なし）。
+
+export type CrowdAct = { start: number; end: number; songs: number; fill: number };
+
+export function crowdAt(acts: CrowdAct[], t: number, rules: Rules): number {
+  const r = rules.regulation;
+  let playing = 0;
+  let ramp = 0;
+  for (const a of acts) {
+    if (t >= a.start && t < a.end) {
+      const lss = a.end - (a.end - a.start) / a.songs;
+      playing = Math.max(playing, t >= lss ? a.fill * (1 - r.lastSongDrain) : a.fill);
+    } else if (t < a.start && t >= a.start - r.rampMinutes) {
+      ramp = Math.max(ramp, (a.fill * (t - (a.start - r.rampMinutes))) / r.rampMinutes);
+    }
+  }
+  return playing > 0 ? playing + r.overlapShare * ramp : ramp;
+}

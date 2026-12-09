@@ -3,7 +3,7 @@
 //   npm run sim -- --seed 123456 --bot naive --locker
 //   npm run sim -- --batch 200        （多数シードでの平均。バランス調整用）
 import {
-  analyzePlan, createSim, fmtTime, naivePlan, newDay, runToEnd, scoreSim, smartPlan, venueById,
+  analyzePlan, createSim, runActive, fmtTime, naivePlan, newDay, runToEnd, scoreSim, smartPlan, venueById,
   troubleDef, type Ctx, type Plan, type SimEvent,
 } from '../src/core';
 
@@ -26,7 +26,7 @@ function play(seed: number) {
   const ctx = newDay(city, seed);
   const plan = makePlan(ctx);
   const sim = createSim(ctx, plan);
-  const end = runToEnd(sim.ctx, sim.state);
+  const end = bot === 'active' ? runActive(sim.ctx, sim.state) : runToEnd(sim.ctx, sim.state);
   return { ctx, plan, sim, end, score: scoreSim(sim.ctx, end) };
 }
 

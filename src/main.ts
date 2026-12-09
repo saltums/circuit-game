@@ -1,10 +1,10 @@
 // 画面の入口と状態。タイトル → 駅ロッカーの1択 → 計画フェーズ（M2） → 当日フェーズ（M3） → リザルト。
 import './style.css';
 import {
-  RULES, analyzePlan, choose, createSim, cycleMark, fmtTime, newDay, randomSeed, scoreSim, startTimeOf, step,
+  RULES, analyzePlan, choose, createSim, crowdOf, goTo, planTravelTime, cycleMark, fmtTime, newDay, randomSeed, scoreSim, startTimeOf, step,
   type Choice, type Ctx, type Plan, type PlanAnalysis, type ScoreResult, type SimCtx, type SimEvent, type SimState,
 } from './core';
-import { activityText, crowdNow, decisionSheet, toastText } from './ui/day';
+import { activityText, decisionSheet, toastText } from './ui/day';
 import { isMuted, setMuted, setTicking, sfxAlert, sfxCan, sfxFanfare, sfxPop, startPad, stopAll, unlockAudio } from './audio';
 import { renderMap } from './ui/map';
 import { buildTimeline, makeShareImage, shareResult, timelineSvg, type ShareData } from './ui/result';
@@ -135,7 +135,7 @@ function drawMap(el: HTMLElement) {
   const a = d.state.activity;
   const here = a.kind === 'moving' ? undefined : a.kind === 'inside' ? a.venueId : a.at;
   const piece = a.kind === 'moving' ? { from: a.from, to: a.to, p: (d.state.t + d.acc - a.departAt) / Math.max(1, a.arriveAt - a.departAt) } : undefined;
-  el.replaceChildren(renderMap({ ctx: app.ctx, analysis: app.analysis, selected: app.venue, here, piece, crowd: crowdNow(d.sctx, d.state.t) }, r.width, r.height));
+  el.replaceChildren(renderMap({ ctx: app.ctx, analysis: app.analysis, selected: app.venue, here, piece, crowd: crowdMap(d) }, r.width, r.height));
 }
 
 function ttPane(): HTMLElement {
@@ -312,6 +312,7 @@ function venueSheet(venueId: string): HTMLElement {
     if (app.screen === 'plan') row.addEventListener('click', () => setPlan(cycleMark(app.plan, a.id, RULES)));
     return row;
   });
+  const action = d ? goAction(d, ve.id) : '';
   const close = h('button', { class: 'vclose', 'aria-label': '閉じる' }, ['✕']);
   close.addEventListener('click', () => openVenue(null));
   const list = h('div', { class: 'vlist' }, rows);
@@ -322,11 +323,43 @@ function venueSheet(venueId: string): HTMLElement {
       close,
     ]),
     h('p', {}, [app.screen === 'plan' ? 'タップで印（★→◎→△→外す）' : '一時停止中。閉じると再開']),
+    action,
     list,
   ]);
   // 今やっている組（計画中は最初の印）が見えるようにスクロール
   requestAnimationFrame(() => list.querySelector('.now, .vrow')?.scrollIntoView({ block: 'center' }));
   return sheet;
+}
+
+function goAction(d: Day, vid: string): HTMLElement {
+  const st = d.state;
+  const a = st.activity;
+  const crowd = crowdOf(d.sctx, vid, st.t);
+  const full = crowd >= RULES.regulation.fullAt;
+  const crowdText = full ? '⛔ いま満員' : `混雑 ${Math.round(crowd * 100)}%`;
+  const here = a.kind === 'inside' ? a.venueId : a.kind === 'outside' ? a.at : null;
+  const heading = st.manualTo === vid || (a.kind === 'moving' && a.to === vid);
+  let label: string;
+  let sub: string;
+  let disabled = false;
+  if (a.kind === 'inside' && a.venueId === vid) {
+    label = '🙌 この組を最後まで観る';
+    sub = '予定のために途中で抜けない';
+    disabled = st.stayCommitted !== null;
+    if (disabled) sub = '最後まで観ると決めています';
+  } else if (heading) {
+    label = '🚶 向かっています';
+    sub = crowdText;
+    disabled = true;
+  } else {
+    const from = here ?? (a.kind === 'moving' ? a.to : d.sctx.city.station.id);
+    const min = planTravelTime(d.sctx.city, from, vid, st.luggage, RULES) + (a.kind === 'moving' ? Math.max(0, a.arriveAt - st.t) : 0);
+    label = '🚶 ここへ行く';
+    sub = `徒歩${min}分・${fmtTime(st.t + min)}着 ／ ${crowdText}`;
+  }
+  const b = h('button', { class: `vgo${full && !disabled ? ' full' : ''}`, disabled: disabled ? '' : false }, [h('b', {}, [label]), h('small', {}, [sub])]);
+  b.addEventListener('click', () => goHere(vid));
+  return b;
 }
 
 // ---------- 休憩🍙をドラッグで置く ----------
@@ -378,6 +411,7 @@ function titleSheet(): HTMLElement {
       h('em', {}, ['◥']), h('span', {}, ['右上の赤い角は入場規制の恐れ。前の組から居座ると安全']),
       h('em', {}, ['🍙']), h('span', {}, ['休憩はドラッグで置く（2個まで）。長押しで詳細']),
       h('em', {}, ['🍺']), h('span', {}, ['入場のたびにドリンク代¥600。居座ればタダ']),
+      h('em', {}, ['🗺']), h('span', {}, ['当日は地図の会場をタップして、いつでも行き先を変えられる。終演直後は空く']),
     ]),
     start,
     h('div', { class: 'note' }, ['このゲームはフィクションです。実在のイベント・施設・団体とは関係ありません']),
@@ -440,7 +474,23 @@ function nearRegulation(d: Day): boolean {
   const a = d.sctx.idx.byId.get(tg.actId)!;
   const tm = d.sctx.world.times[a.id];
   if (tm.start - d.state.t > 30 || d.state.activity.kind === 'inside') return false;
-  return (crowdNow(d.sctx, d.state.t)[a.venueId] ?? 0) >= 0.85;
+  return crowdOf(d.sctx, a.venueId, d.state.t) >= 0.85;
+}
+
+function crowdMap(d: Day): Record<string, number> {
+  return Object.fromEntries(d.sctx.city.venues.map((v) => [v.id, crowdOf(d.sctx, v.id, d.state.t)]));
+}
+
+/** 会場パネルの「ここへ行く」 */
+function goHere(venueId: string) {
+  const d = app.day;
+  if (!d) return;
+  const r = goTo(d.sctx, d.state, venueId);
+  d.state = r.state;
+  onEvents(r.events);
+  app.venue = null;
+  d.last = performance.now();
+  render();
 }
 
 function onEvents(events: SimEvent[]) {

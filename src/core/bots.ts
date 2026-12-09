@@ -1,5 +1,7 @@
 // 自動で計画を組むプレイヤー。CLI・テスト・バランス調整（M5 の受け入れ基準の確認）に使う。
-import { legBetween, planLevel, type Ctx } from './planner';
+import { legBetween, planDeadline, planLevel, type Ctx } from './planner';
+import { choose, crowdOf, defaultPolicy, goTo, step, type SimCtx, type SimState } from './simulate';
+import { planTravelTime } from './travel';
 import type { Act, Plan } from './types';
 
 /** 何も考えないプレイ：人気の高い順に★3つ・◎5つ。移動や時間の重なりは見ない */
@@ -86,4 +88,48 @@ export function smartPlan(ctx: Ctx, opts: SmartOptions = {}): Plan {
     if (alt) marks[alt.id] = 'planB';
   }
   return { marks, rests: [], stationLocker };
+}
+
+/**
+ * 当日も自分で動くプレイヤー（R5 の効き目を測る）。
+ * 計画は smartPlan のまま。予定まで25分以上あいて外で待っているときは、近くで今やっている
+ * 空いている組のうち一番人気の会場へ行く。規制で弾かれたら△、無ければ入れ替えを待つ。
+ */
+export function runActive(ctx: SimCtx, state: SimState): SimState {
+  let s = state;
+  for (let guard = 0; guard < 20000 && !s.finished; guard++) {
+    if (s.decision) {
+      const d = s.decision;
+      const c = d.kind === 'regulated' ? (d.options.includes('planB') ? 'planB' : 'wait') : defaultPolicy(d);
+      s = choose(ctx, s, c).state;
+      continue;
+    }
+    const a = s.activity;
+    if (a.kind === 'outside' && !s.waitingFor && !s.manualTo) {
+      const next = s.targets
+        .filter((tg) => tg.status === 'pending')
+        .map((tg) => ctx.idx.byId.get(tg.actId)!)
+        .sort((x, y) => x.start - y.start)[0];
+      const free = next ? planDeadline(ctx, next) - s.t - 10 : 999;
+      if (free >= 25) {
+        let best: { vid: string; pop: number } | null = null;
+        for (const v of ctx.city.venues) {
+          if (v.id === a.at) continue;
+          const p = (ctx.idx.byVenue.get(v.id) ?? []).find((x) => {
+            const tm = ctx.world.times[x.id];
+            return tm.start <= s.t + 3 && tm.end - s.t >= 15 && !(x.id in ctx.world.cancelled);
+          });
+          if (!p || crowdOf(ctx, v.id, s.t) >= 0.85) continue;
+          if (planTravelTime(ctx.city, a.at, v.id, s.luggage, ctx.rules) > Math.min(8, free - 15)) continue;
+          if (!best || p.popularity > best.pop) best = { vid: v.id, pop: p.popularity };
+        }
+        if (best) {
+          s = goTo(ctx, s, best.vid).state;
+          continue;
+        }
+      }
+    }
+    s = step(ctx, s, 3).state;
+  }
+  return s;
 }

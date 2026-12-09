@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  RULES, analyzePlan, buildWorld, choose, createSim, cycleMark, naivePlan, newDay, runToEnd, scoreSim, smartPlan, step,
+  RULES, analyzePlan, crowdOf, goTo, buildWorld, choose, createSim, cycleMark, naivePlan, newDay, runToEnd, scoreSim, smartPlan, step,
   watchFraction, type Plan,
 } from '../src/core';
 import { CALM, act, ctxOf } from './helpers';
@@ -30,11 +30,11 @@ describe('planner：移動ブロックと衝突', () => {
     expect(an.legs[1]).toMatchObject({ stay: true, status: 'ok' });
     expect(an.estimatedEntries).toBe(1);
   });
-  it('Lv2 の組は前の組の開演までに着く必要がある', () => {
-    // v5(cap80) 15:00 人気1.0 → 充足率4.0
+  it('Lv2 の組は、前の組が始まると混んで入れなくなる（その直前が締め切り）', () => {
+    // v5(cap80) 15:00 人気1.0 → 充足率4.0。前の組 P が始まると P の客＋X の早い客で満員に近づく
     const ctx = ctxOf([act('P', 'v5', 850, 880), act('X', 'v5', 900, 930, 1.0)], 1, CALM);
     const leg = analyzePlan(ctx, plan({ X: 'must' })).legs[0];
-    expect(leg).toMatchObject({ level: 2, deadline: 850 });
+    expect(leg).toMatchObject({ level: 2, deadline: 849 });
   });
   it('★は3つまで。タップで なし→★→◎→△→なし、★が埋まっていれば◎から', () => {
     const ctx = ctxOf([A], 1, CALM);
@@ -75,13 +75,14 @@ describe('simulate：当日の進行', () => {
   });
 
   // 早抜け判断と入場規制の連鎖：
-  //   A v1 14:10-14:40（ラスト1曲 14:34〜）→ X v5 15:00-15:30 人気0.3（充足率1.2 → 14:45締め切り）
-  //   出発 14:45 − 8分 = 14:37 → ラスト1曲を削れば間に合う
+  //   A v1 14:12-14:42（ラスト1曲 14:36〜）→ X v5 15:00-15:30 人気0.3（充足率1.2）
+  //   計画上の締め切り 14:45、出発 14:37 → ラスト1曲を削れば間に合う。
+  //   実際の混雑は 14:50 に満員になる（開演60分前から集まる）。最後まで観ると 14:50 着で弾かれる
   const chain = () =>
     ctxOf([
-      act('A', 'v1', 850, 880),
+      act('A', 'v1', 852, 882),
       act('X', 'v5', 900, 930, 0.3),
-      act('Y', 'v5', 945, 975, 0.1),
+      act('Y', 'v5', 990, 1020, 0.1),
       act('B', 'v2', 905, 935, 0.1),
     ], 1, CALM);
   const chainPlan = plan({ A: 'want', X: 'want', B: 'planB' });
@@ -89,7 +90,7 @@ describe('simulate：当日の進行', () => {
   it('ラスト1曲が始まった時点で「抜ける／最後まで観る」を聞かれる', () => {
     const sim = createSim(chain(), chainPlan);
     const { state } = step(sim.ctx, sim.state, 600);
-    expect(state.t).toBe(874);
+    expect(state.t).toBe(876);
     expect(state.decision).toMatchObject({ kind: 'earlyLeave', actId: 'A', nextActId: 'X' });
   });
 
@@ -102,12 +103,12 @@ describe('simulate：当日の進行', () => {
     expect(end.rejections).toBe(0);
   });
 
-  it('最後まで観る → 規制で弾かれ、プランB／待つ／休む を選べる', () => {
+  it('最後まで観る → 規制で弾かれ、プランB／入れ替えを待つ／休む を選べる', () => {
     const sim = createSim(chain(), chainPlan);
     let s = step(sim.ctx, sim.state, 600).state;
     s = choose(sim.ctx, s, 'stayToEnd').state;
     s = step(sim.ctx, s, 600).state;
-    expect(s.decision).toMatchObject({ kind: 'regulated', actId: 'X', planBActId: 'B', waitActId: 'Y', options: ['planB', 'wait', 'rest'] });
+    expect(s.decision).toMatchObject({ kind: 'regulated', actId: 'X', planBActId: 'B', options: ['planB', 'wait', 'rest'] });
     expect(s.rejections).toBe(1);
 
     const viaB = runToEnd(sim.ctx, choose(sim.ctx, s, 'planB').state);
@@ -116,30 +117,32 @@ describe('simulate：当日の進行', () => {
     expect(scB.acts.find((a) => a.actId === 'X')!.kind).toBe('rejected');
     expect(scB.acts.find((a) => a.actId === 'B')!.fraction).toBeGreaterThan(0.8);
 
+    // 入れ替えを待つ：ラスト1曲で抜ける人が出て、最後の1曲だけ滑り込める
     const viaWait = runToEnd(sim.ctx, choose(sim.ctx, s, 'wait').state);
-    expect(scoreSim(sim.ctx, viaWait).acts.find((a) => a.actId === 'Y')!.kind).toBe('full');
+    expect(scoreSim(sim.ctx, viaWait).acts.find((a) => a.actId === 'X')).toMatchObject({ kind: 'partial', songsSeen: 1 });
+    expect(viaWait.rejections).toBe(1);
 
     const viaRest = runToEnd(sim.ctx, choose(sim.ctx, s, 'rest').state);
     expect(viaRest.log.some((e) => e.type === 'restStart' && !e.forced)).toBe(true);
   });
 
-  it('前の組から居座っていれば、Lv2 の規制に影響されない（発見ボーナスも付く）', () => {
+  it('前の組から居座っていれば、Lv2 の規制に影響されない', () => {
     const ctx = ctxOf([act('P', 'v5', 850, 880, 0.1), act('X', 'v5', 900, 930, 1.0)], 1, CALM);
     const sim = createSim(ctx, plan({ X: 'must' }));
     const end = runToEnd(sim.ctx, sim.state);
     const sc = scoreSim(sim.ctx, end);
     expect(end.rejections).toBe(0);
-    expect(sc.acts.map((a) => [a.actId, a.kind])).toEqual([['P', 'full'], ['X', 'full']]);
-    expect(sc.discovery).toBe(5);
+    // P の開演直前に入り、P の途中から X まで居座る
+    expect(sc.acts.map((a) => [a.actId, a.kind])).toEqual([['P', 'partial'], ['X', 'full']]);
   });
 
   it('遅れて着くと Lv2 は弾かれる。★を1曲も観られないと −20', () => {
     const ctx = ctxOf([act('A', 'v1', 830, 860), act('P', 'v5', 850, 880, 0.1), act('X', 'v5', 900, 930, 1.0)], 1, CALM);
     const sim = createSim(ctx, plan({ A: 'want', X: 'must' }));
-    // ★の締め切り（P の開演 14:10）に間に合う時刻まで A を観て、★に移る
+    // ★の締め切り（P の開演直前）に間に合う時刻まで A を観て、★に移る
     const end = runToEnd(sim.ctx, sim.state);
     const sc = scoreSim(sim.ctx, end);
-    expect(sc.acts.find((a) => a.actId === 'A')).toMatchObject({ kind: 'partial', to: 842 });
+    expect(sc.acts.find((a) => a.actId === 'A')).toMatchObject({ kind: 'partial', to: 845 });
     expect(sc.acts.find((a) => a.actId === 'X')!.kind).toBe('full');
 
     // 移動中に締め切りを過ぎるほど近いなら、◎は見送る
@@ -242,5 +245,49 @@ describe('バランスの目安（受け入れ基準 §9）', () => {
     expect(smart / N).toBeLessThanOrEqual(8);
     expect(naive / N).toBeGreaterThanOrEqual(3);
     expect(naive / N).toBeLessThanOrEqual(5);
+  });
+});
+
+describe('当日の行き先変更（goTo）と入れ替えの波', () => {
+  const plan = (marks: Record<string, 'must' | 'want' | 'planB'>) => ({ marks, rests: [], stationLocker: false });
+
+  it('別の会場をタップ：今の会場を出て向かい、やっている組に入る。予定はそのあと再開', () => {
+    const ctx = ctxOf([act('A', 'v1', 750, 780), act('Q', 'v3', 745, 775), act('B', 'v2', 800, 830)], 1, CALM);
+    const sim = createSim(ctx, plan({ A: 'want', B: 'want' }));
+    let s = step(sim.ctx, sim.state, 755 - sim.state.t).state;
+    expect(s.activity).toMatchObject({ kind: 'inside', venueId: 'v1' });
+    const r = goTo(sim.ctx, s, 'v3');
+    expect(r.events[0]).toMatchObject({ type: 'goTo', venueId: 'v3', stay: false });
+    const end = runToEnd(sim.ctx, r.state);
+    const sc = scoreSim(sim.ctx, end);
+    const kinds = Object.fromEntries(sc.acts.map((a) => [a.actId, a.kind]));
+    expect(kinds.A).toBe('partial');
+    expect(kinds.Q).toBe('partial');
+    expect(kinds.B).toBe('full');
+  });
+
+  it('今いる会場をタップ：予定のために抜けず、今の組を最後まで観る', () => {
+    const ctx = ctxOf([act('A', 'v1', 750, 790), act('B', 'v2', 795, 825)], 1, CALM);
+    const sim = createSim(ctx, plan({ A: 'want', B: 'must' }));
+    let s = step(sim.ctx, sim.state, 760 - sim.state.t).state;
+    s = goTo(sim.ctx, s, 'v1').state;
+    const end = runToEnd(sim.ctx, s);
+    const sc = scoreSim(sim.ctx, end);
+    expect(sc.acts.find((a) => a.actId === 'A')!.kind).toBe('full');
+    expect(end.interrupts).toBe(0);
+  });
+
+  it('人気の組の終演直後は混雑が下がる（入れ替え）', () => {
+    const ctx = ctxOf([act('P', 'v5', 800, 830, 0.5), act('N', 'v5', 845, 875, 0.05)], 1, CALM);
+    const sim = createSim(ctx, plan({}));
+    expect(crowdOf(sim.ctx, 'v5', 820)).toBeGreaterThanOrEqual(1);
+    expect(crowdOf(sim.ctx, 'v5', 831)).toBeLessThan(0.5);
+  });
+
+  it('満員の組でも、ラスト1曲で抜ける人が出ると入れることがある', () => {
+    const ctx = ctxOf([act('X', 'v5', 900, 930, 0.3)], 1, CALM);
+    const sim = createSim(ctx, plan({}));
+    expect(crowdOf(sim.ctx, 'v5', 910)).toBeGreaterThanOrEqual(1);
+    expect(crowdOf(sim.ctx, 'v5', 926)).toBeLessThan(1);
   });
 });
