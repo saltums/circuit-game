@@ -34,6 +34,8 @@ export type Act = {
   start: number; // 分（720 = 12:00）
   end: number;
   songs: number; // 5〜6
+  /** 曲名（songs 曲ぶん）。最後が代表曲 */
+  songTitles?: string[];
   popularity: number; // 0〜1
   icon: { shape: string; color: string };
 };
@@ -59,4 +61,6 @@ export type Names = {
   colors: string[];
   /** 実在バンドを1〜2文字もじった名前（rules.names.parody が true のときだけ使う） */
   parody?: string[];
+  /** 曲名の材料：a（形容）＋ b（名詞） */
+  songWords?: { a: string[]; b: string[] };
 };

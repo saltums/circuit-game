@@ -1,5 +1,5 @@
 // 当日フェーズの部品：割り込みのボトムシート、通知（トースト）の文言、今やっていることの一行、混雑ゲージ。
-import { fillRate, fmtTime, knownTimes, troubleDef, venueById, type Choice, type Decision, type SimCtx, type SimEvent, type SimState } from '../core';
+import { fillRate, fmtTime, knownTimes, troubleDef, venueById, type Choice, type Decision, type SimCtx, type SimEvent, type SimState, songIndexAt, songTitle } from '../core';
 import { h } from './svg';
 
 const OPTION_ICON: Record<string, string> = {
@@ -23,7 +23,7 @@ function describe(ctx: SimCtx, s: SimState, d: Decision): { title: string; text:
     const a = ctx.idx.byId.get(d.actId)!;
     return {
       title: '🎵 ラスト1曲',
-      text: `${a.name} がラスト1曲に入った。次の ${actLabel(ctx, s, d.nextActId)} に間に合わせるなら今。`,
+      text: `${a.name} がラスト1曲「${songTitle(a, a.songs - 1)}」に入った。次の ${actLabel(ctx, s, d.nextActId)} に間に合わせるなら今。`,
       opts: [
         { choice: 'leaveLastSong', icon: OPTION_ICON.leaveLastSong, label: 'ラスト1曲で抜ける', sub: '次に間に合う' },
         { choice: 'stayToEnd', icon: OPTION_ICON.stayToEnd, label: '最後まで観る', sub: '規制にかかるかも' },
@@ -113,7 +113,11 @@ export function activityText(ctx: SimCtx, s: SimState): string {
       const tm = ctx.world.times[x.id];
       return tm.start <= s.t && s.t < tm.end && !(x.id in ctx.world.cancelled);
     });
-    return p ? `🎸 ${p.name}` : `🍺 ${vname(ctx, a.venueId)}で転換待ち`;
+    if (p) {
+      const tm = ctx.world.times[p.id];
+      return `🎸 ${p.name} ♪${songTitle(p, songIndexAt(tm.start, tm.end, p.songs, s.t - tm.start))}`;
+    }
+    return `🍺 ${vname(ctx, a.venueId)}で転換待ち`;
   }
   return s.waitingFor ? `⏳ ${vname(ctx, a.at)}の前で待機` : `🚏 ${vname(ctx, a.at)}`;
 }

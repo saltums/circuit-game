@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   CITIES, NAMES, RULES, Rng, activeClosure, closureOf, entryCutoff, arrivalDeadline, fillRate, generateTimetable,
-  hashRand, mulberry32, newDay, planTravelTime, regLevel, stairFloors, timeFactor, travelTime, venueById,
+  hashRand, mulberry32, songIndexAt, newDay, planTravelTime, regLevel, stairFloors, timeFactor, travelTime, venueById,
 } from '../src/core';
 import { act, city } from './helpers';
 
@@ -158,5 +158,23 @@ describe('newDay', () => {
     expect(ctx.idx.byVenue.get('v1')!.length).toBeGreaterThanOrEqual(8);
     expect(() => newDay('osaka', 1)).toThrow();
     expect(CITIES.shimokita.venues).toHaveLength(5);
+  });
+});
+
+describe('曲名', () => {
+  it('どの組にも曲数ぶんの曲名があり、同じシードなら同じ', () => {
+    const a = newDay('shimokita', 4242);
+    const b = newDay('shimokita', 4242);
+    for (const act of a.tt.acts) {
+      expect(act.songTitles?.length).toBe(act.songs);
+      expect(new Set(act.songTitles).size).toBe(act.songs);
+    }
+    expect(a.tt.acts.map((x) => x.songTitles)).toEqual(b.tt.acts.map((x) => x.songTitles));
+  });
+  it('演奏中の曲番号は 0〜songs-1 に収まる', () => {
+    expect(songIndexAt(0, 30, 6, -5)).toBe(0);
+    expect(songIndexAt(0, 30, 6, 0)).toBe(0);
+    expect(songIndexAt(0, 30, 6, 29)).toBe(5);
+    expect(songIndexAt(0, 30, 6, 99)).toBe(5);
   });
 });

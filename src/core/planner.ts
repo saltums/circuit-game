@@ -16,6 +16,16 @@ export function songLength(start: number, end: number, songs: number): number {
   return (end - start) / songs;
 }
 
+/** 開演から off 分目に演奏している曲の番号（0始まり） */
+export function songIndexAt(start: number, end: number, songs: number, off: number): number {
+  return Math.min(songs - 1, Math.max(0, Math.floor((off * songs) / (end - start))));
+}
+
+/** 曲名（無ければ「n曲目」） */
+export function songTitle(act: { songs: number; songTitles?: string[] }, i: number): string {
+  return act.songTitles?.[i] ?? `${i + 1}曲目`;
+}
+
 /** ラスト1曲が始まる時刻 */
 export function lastSongStart(start: number, end: number, songs: number): number {
   return end - songLength(start, end, songs);

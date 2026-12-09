@@ -81,6 +81,21 @@ export function generateTimetable(city: City, seed: number, rules: Rules, names:
       .forEach((a, i) => (a.name = pool[i]));
   }
 
+  // 6) 曲名：別の乱数列で作る（既存のタイテの並びを変えないため）。最後の1曲が代表曲
+  if (names.songWords) {
+    const sr = new Rng((seed ^ 0x5eed5eed) >>> 0);
+    const { a: A, b: B } = names.songWords;
+    for (const act of acts) {
+      const titles = new Set<string>();
+      while (titles.size < act.songs) {
+        const pat = sr.int(0, 5);
+        const t = pat === 5 ? sr.pick(B) : pat === 4 ? `${sr.pick(B)}・${sr.pick(B)}` : sr.pick(A) + sr.pick(B);
+        titles.add(t);
+      }
+      act.songTitles = [...titles];
+    }
+  }
+
   return { seed, cityId: city.cityId, acts };
 }
 

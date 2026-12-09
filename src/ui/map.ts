@@ -10,6 +10,8 @@ export type MapView = {
   here?: LocId;
   /** 当日：会場ごとの混雑（充足率。1以上で規制） */
   crowd?: Record<string, number>;
+  /** 会場パネルで開いている会場 */
+  selected?: string | null;
   /** 当日：移動中のコマ（from→to の割合 p） */
   piece?: { from: LocId; to: LocId; p: number };
 };
@@ -50,7 +52,7 @@ export function renderMap(v: MapView, w: number, h: number): SVGSVGElement {
     const p = pos.get(n.id)!;
     const r = 15;
     const active = used.has(n.id) || n.id === v.here;
-    root.append(s('circle', { cx: p.x, cy: p.y, r, fill: '#1d2029', stroke: active ? '#eef0f5' : '#4a5063', 'stroke-width': active ? 2.4 : 1.5 }));
+    root.append(s('circle', { cx: p.x, cy: p.y, r, fill: n.id === v.selected ? '#2d3240' : '#1d2029', stroke: n.id === v.selected ? '#ffc53d' : active ? '#eef0f5' : '#4a5063', 'stroke-width': active || n.id === v.selected ? 2.4 : 1.5 }));
     // 混雑ゲージ（M3）
     const c = v.crowd?.[n.id];
     if (c !== undefined) {
@@ -64,6 +66,12 @@ export function renderMap(v: MapView, w: number, h: number): SVGSVGElement {
     root.append(s('text', { x: p.x, y: p.y + r + 11, 'text-anchor': 'middle', 'font-size': 9, fill: '#8a90a2' }, [n.name]));
     if (c !== undefined && c > 0) root.append(s('text', { x: p.x - r - 2, y: p.y - r + 6, 'text-anchor': 'end', 'font-size': 9, fill: c >= 1 ? '#ff4d5e' : '#8a90a2' }, [`${Math.round(Math.min(c, 1) * 100)}%`]));
     if (n.id === v.here && !v.piece) root.append(s('circle', { cx: p.x, cy: p.y - r - 8, r: 6, fill: '#e94560', stroke: '#fff', 'stroke-width': 2 }));
+  }
+  // 会場のタップ判定（44px 以上）
+  for (const n of nodes) {
+    if (n.icon === 'station') continue;
+    const p = pos.get(n.id)!;
+    root.append(s('circle', { cx: p.x, cy: p.y + 4, r: 24, fill: 'transparent', 'data-venue': n.id, style: 'cursor:pointer' }));
   }
   if (v.piece) {
     const a = pos.get(v.piece.from)!;

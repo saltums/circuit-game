@@ -43,6 +43,8 @@ export type TTView = {
   dragRest: number | null;
   /** 当日フェーズの重ね描き（M3） */
   day?: TTDay;
+  /** 会場パネルで開いている会場（列を明るくする） */
+  selectedVenue?: string | null;
 };
 
 export type TTDay = {
@@ -81,9 +83,10 @@ export function renderTimetable(v: TTView, g: TTGeom): SVGSVGElement {
     root.append(s('line', { x1: g.axisW - 3, x2: g.w, y1: y, y2: y, stroke: '#262a35', 'stroke-width': 1 }));
     if (t < g.t1) root.append(s('text', { x: g.axisW - 5, y: y + 4, 'text-anchor': 'end', 'font-size': 10, fill: 'var(--dim)' }, [`${t / 60}`]));
   }
-  // 会場の見出し（アイコンのみ＋階数）
+  // 会場の見出し（アイコンのみ＋階数）。タップで会場パネル
   ctx.city.venues.forEach((ve, i) => {
     const cx = g.x(i) + g.colW / 2;
+    if (v.selectedVenue === ve.id) root.append(s('rect', { x: g.x(i), y: 0, width: g.colW, height: g.h, fill: '#ffffff', 'fill-opacity': 0.06 }));
     if (i > 0) root.append(s('line', { x1: g.x(i), x2: g.x(i), y1: g.headH, y2: g.h, stroke: '#20232c' }));
     root.append(s('text', { x: cx - 6, y: 17, 'text-anchor': 'middle', 'font-size': 14 }, [VENUE_ICON[ve.icon] ?? '●']));
     root.append(s('text', { x: cx + 10, y: 16, 'text-anchor': 'middle', 'font-size': 9, fill: 'var(--dim)' }, [floorLabel(ve.floor)]));
@@ -118,16 +121,32 @@ export function renderTimetable(v: TTView, g: TTGeom): SVGSVGElement {
       stroke: mark ? MARK_COLOR[mark] : '#3a3f4e', 'stroke-width': mark === 'must' ? 2.2 : mark ? 1.6 : 1,
       'stroke-dasharray': mark === 'planB' ? '3 2' : undefined,
     }));
-    const r = Math.max(3, Math.min(6.5, bh / 2 - 2));
-    grp.append(bandShape(a.icon.shape, x + 4 + r + (mark ? 10 : 0), y1 + bh / 2, r, { fill: a.icon.color, stroke: '#0008', 'stroke-width': 0.8 }));
-    if (mark) grp.append(s('text', { x: x + 3, y: y1 + bh / 2 + 4, 'font-size': 11, 'font-weight': 700, fill: MARK_COLOR[mark] }, [MARK_ICON[mark]]));
-    // 人気の炎
-    const f = flames(a.popularity);
-    for (let i = 0; i < f; i++) {
-      const fx = x + w - 5 - i * 6;
-      const fy = y1 + bh / 2;
-      grp.append(s('path', { d: `M${fx} ${fy - 4.5} q3 3 2.2 5.2 a2.6 2.6 0 0 1 -4.4 0 q-0.8 -2.2 2.2 -5.2z`, fill: '#ff7a2f' }));
+    // 左端にバンドの色と形、続けて印とバンド名（幅に収まるよう省略）
+    const r = Math.max(2.5, Math.min(4, bh / 2 - 3));
+    grp.append(bandShape(a.icon.shape, x + 3 + r, y1 + bh / 2, r, { fill: a.icon.color, stroke: '#0008', 'stroke-width': 0.6 }));
+    let tx = x + 5 + 2 * r;
+    if (mark) {
+      grp.append(s('text', { x: tx, y: y1 + bh / 2 + 3.5, 'font-size': 10, 'font-weight': 700, fill: MARK_COLOR[mark] }, [MARK_ICON[mark]]));
+      tx += 10;
     }
+    const fs = bh >= 18 ? 9.5 : 8.5;
+    const room = x + w - 4 - tx;
+    const tAttr = { x: tx, fill: '#eef0f5', 'font-weight': mark ? 700 : 400 };
+    const one = fitText(a.name, room, fs);
+    if (one === a.name || bh < 19) {
+      grp.append(s('text', { ...tAttr, y: y1 + bh / 2 + fs * 0.36, 'font-size': fs }, [one]));
+    } else {
+      // 入りきらない名前は小さめの2行に
+      const fs2 = 8;
+      const first = fitText(a.name, room, fs2).replace(/…$/, '');
+      const head = first.length < a.name.length ? [...a.name].slice(0, Math.max(1, [...first].length)).join('') : a.name;
+      const rest = [...a.name].slice([...head].length).join('');
+      grp.append(s('text', { ...tAttr, y: y1 + bh / 2 - 1.5, 'font-size': fs2 }, [head]));
+      grp.append(s('text', { ...tAttr, y: y1 + bh / 2 + fs2 - 0.5, 'font-size': fs2 }, [fitText(rest, room, fs2)]));
+    }
+    // 人気の炎：下端の小さな点（1〜3）
+    const f = flames(a.popularity);
+    for (let i = 0; i < f; i++) grp.append(s('circle', { cx: x + w - 3 - i * 4, cy: y2 - 2.5, r: 1.5, fill: '#ff7a2f' }));
     // 規制の恐れ（右上の角）
     const lv = planLevel(ctx, a);
     if (lv > 0) grp.append(s('path', { d: `M${x + w - 7} ${y1} h7 v7 z`, fill: lv === 2 ? 'var(--bad)' : 'var(--warn)' }));
@@ -214,5 +233,20 @@ export function renderTimetable(v: TTView, g: TTGeom): SVGSVGElement {
   analysis.rests.forEach((r) => {
     root.append(s('rect', { x: g.axisW, y: g.y(r.start), width: 24, height: g.y(r.end) - g.y(r.start), fill: 'transparent', 'data-rest': plan.rests.indexOf(r.start) }));
   });
+  ctx.city.venues.forEach((ve, i) => {
+    root.append(s('rect', { x: g.x(i), y: 0, width: g.colW, height: g.headH, fill: 'transparent', 'data-venue': ve.id }));
+  });
   return root;
+}
+
+/** 幅に収まるよう末尾を「…」で省略（全角=1em、半角=0.58em で見積もる） */
+export function fitText(text: string, width: number, fontSize: number): string {
+  const wOf = (c: string) => (c.charCodeAt(0) < 0x2e80 ? 0.58 : 1) * fontSize;
+  let w = 0;
+  const chars = [...text];
+  for (let i = 0; i < chars.length; i++) {
+    w += wOf(chars[i]);
+    if (w > width) return chars.slice(0, Math.max(1, i - 1)).join('') + '…';
+  }
+  return text;
 }
