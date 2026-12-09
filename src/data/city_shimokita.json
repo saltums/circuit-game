@@ -1,0 +1,29 @@
+{
+  "cityId": "shimokita",
+  "name": "シモキタ・ノックアウト（仮）",
+  "venues": [
+    { "id": "v1", "name": "モグラ座（仮）",     "capacity": 250, "floor": -1, "locker": 0, "icon": "basement", "x": 40, "y": 70 },
+    { "id": "v2", "name": "深海ホール（仮）",   "capacity": 270, "floor": -2, "locker": 0, "icon": "deep",     "x": 65, "y": 70 },
+    { "id": "v3", "name": "見晴らし台（仮）",   "capacity": 250, "floor": 4,  "locker": 0, "icon": "tower",    "x": 15, "y": 25 },
+    { "id": "v4", "name": "てっぺん（仮）",     "capacity": 180, "floor": 5,  "locker": 0, "icon": "rooftop",  "x": 40, "y": 25 },
+    { "id": "v5", "name": "こびと舎（仮）",     "capacity": 80,  "floor": 1,  "locker": 0, "icon": "tiny",     "x": 90, "y": 70 }
+  ],
+  "edges": [
+    { "from": "st", "to": "v1", "walk": 2 },
+    { "from": "st", "to": "v2", "walk": 4 },
+    { "from": "st", "to": "v3", "walk": 3 },
+    { "from": "st", "to": "v4", "walk": 4 },
+    { "from": "st", "to": "v5", "walk": 6 },
+    { "from": "v1", "to": "v2", "walk": 3 },
+    { "from": "v1", "to": "v3", "walk": 3 },
+    { "from": "v1", "to": "v4", "walk": 2 },
+    { "from": "v1", "to": "v5", "walk": 4 },
+    { "from": "v2", "to": "v3", "walk": 5 },
+    { "from": "v2", "to": "v4", "walk": 4 },
+    { "from": "v2", "to": "v5", "walk": 2 },
+    { "from": "v3", "to": "v4", "walk": 3 },
+    { "from": "v3", "to": "v5", "walk": 6 },
+    { "from": "v4", "to": "v5", "walk": 5 }
+  ],
+  "station": { "id": "st", "name": "駅", "lockerSlots": 20, "x": 15, "y": 70 }
+}

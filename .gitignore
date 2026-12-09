@@ -1,0 +1,4 @@
+node_modules
+dist
+# 要件書は実在会場に近い仮名を含むので公開しない
+circuit-game-requirements.md

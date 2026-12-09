@@ -1,0 +1,99 @@
+{
+  "defs": [
+    {
+      "id": "blister",
+      "category": "self",
+      "name": "靴ずれ",
+      "text": "かかとが痛い。このまま歩くとしんどい",
+      "trigger": "arrive",
+      "window": [780, 1140],
+      "weight": 1,
+      "options": [
+        { "id": "plaster", "label": "絆創膏を買う", "icon": "plaster", "cost": 300, "busy": 5 },
+        { "id": "endure", "label": "がまんする", "icon": "endure", "effects": [{ "type": "staminaMul", "on": "moving", "mul": 2, "duration": 180 }] }
+      ]
+    },
+    {
+      "id": "battery",
+      "category": "self",
+      "name": "スマホの電池切れ",
+      "text": "充電が残り3%。押し・巻きやキャンセルの告知が見られなくなる",
+      "trigger": "outside",
+      "window": [840, 1140],
+      "weight": 1,
+      "options": [
+        { "id": "charge", "label": "カフェで充電", "icon": "charge", "cost": 400, "busy": 20, "effects": [{ "type": "staminaAdd", "value": 10 }] },
+        { "id": "noPhone", "label": "スマホなしで回る", "icon": "noPhone", "effects": [{ "type": "noNews" }] }
+      ]
+    },
+    {
+      "id": "thirst",
+      "category": "self",
+      "name": "のどがカラカラ",
+      "text": "水を飲まないと体力の減りが早くなる",
+      "trigger": "outside",
+      "window": [780, 1080],
+      "weight": 1,
+      "options": [
+        { "id": "water", "label": "水を買う", "icon": "water", "cost": 150, "busy": 3 },
+        { "id": "skipWater", "label": "次の会場のドリンクまで待つ", "icon": "endure", "effects": [{ "type": "staminaMul", "on": "standing", "mul": 1.5, "duration": 90 }] }
+      ]
+    },
+    {
+      "id": "rain",
+      "category": "env",
+      "name": "にわか雨",
+      "text": "雨が降ってきた。移動が遅く、つらくなる",
+      "trigger": "depart",
+      "window": [840, 1080],
+      "duration": [60, 120],
+      "weight": 1,
+      "options": [
+        { "id": "umbrella", "label": "傘を買う", "icon": "umbrella", "cost": 500, "busy": 2 },
+        { "id": "wet", "label": "濡れて走る", "icon": "wet", "effects": [{ "type": "staminaMul", "on": "moving", "mul": 1.5, "duration": "trouble" }, { "type": "travelAdd", "add": 1, "duration": "trouble" }] }
+      ]
+    },
+    {
+      "id": "crowd",
+      "category": "env",
+      "name": "夕方の人混み",
+      "text": "道が人であふれている。どの移動も2分よけいにかかる",
+      "trigger": "time",
+      "window": [1020, 1080],
+      "duration": [90, 90],
+      "weight": 1,
+      "effects": [{ "type": "travelAdd", "add": 2, "duration": "trouble" }]
+    },
+    {
+      "id": "roadClosed",
+      "category": "accident",
+      "name": "事故で通行止め",
+      "text": "交通事故の処理で道がふさがれた。迂回が必要",
+      "trigger": "time",
+      "window": [780, 1140],
+      "duration": [60, 120],
+      "weight": 1,
+      "effects": [{ "type": "travelAdd", "add": 4, "pair": "random", "duration": "trouble" }]
+    },
+    {
+      "id": "cancel",
+      "category": "accident",
+      "name": "出演キャンセル",
+      "text": "体調不良のため出演を見合わせます",
+      "trigger": "cancel",
+      "window": [780, 1200],
+      "noticeBefore": 30,
+      "weight": 1
+    },
+    {
+      "id": "gear",
+      "category": "accident",
+      "name": "機材トラブル",
+      "text": "機材の調整で開演が遅れます",
+      "trigger": "gear",
+      "window": [780, 1140],
+      "delay": [5, 10],
+      "weight": 1
+    }
+  ]
+}

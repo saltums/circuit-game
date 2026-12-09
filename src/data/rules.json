@@ -1,0 +1,67 @@
+{
+  "day": { "start": 720, "end": 1260 },
+  "timetable": {
+    "slotsPerVenue": [8, 9],
+    "setLength": [25, 30],
+    "changeoverMin": 15,
+    "changeoverJitter": 4,
+    "fillUntil": 1260,
+    "venueOffset": [5, 15],
+    "songs": [5, 6]
+  },
+  "names": { "parody": true, "parodyRatio": 0.35 },
+  "popularity": {
+    "baseMin": 0.1,
+    "baseMax": 0.85,
+    "baseSkew": 1.6,
+    "hitMin": 0.9,
+    "hitMax": 1.0,
+    "hitBucketMinutes": 60,
+    "jitter": 0.1
+  },
+  "travel": {
+    "walkFactor": 1.5,
+    "floorPenaltyPerFloor": 1,
+    "elevatorFloor": 4,
+    "elevatorWaitMax": 3,
+    "elevatorPlanWait": 2,
+    "luggageFactor": 1.1
+  },
+  "regulation": {
+    "baseCrowd": 400,
+    "timeFactorStart": 0.6,
+    "timeFactorEnd": 1.0,
+    "timeFactorFrom": 720,
+    "timeFactorTo": 1080,
+    "softFill": 1.0,
+    "hardFill": 1.5,
+    "normalMargin": 5,
+    "softMargin": 15,
+    "firstActHardMargin": 30
+  },
+  "stamina": {
+    "initial": 100,
+    "standingPerMin": 0.3,
+    "movingPerMin": 0.5,
+    "stairsPerFloor": 1,
+    "restMinutes": 30,
+    "restGain": 40,
+    "lunchRushFrom": 720,
+    "lunchRushTo": 810,
+    "lunchRushExtra": 15,
+    "forcedRestMinutes": 30
+  },
+  "money": { "initial": 5000, "drink": 600 },
+  "locker": { "startDelay": 15 },
+  "plan": { "maxMust": 3, "maxRests": 2 },
+  "score": {
+    "weights": { "must": 30, "want": 15, "planB": 8, "none": 8 },
+    "lastSongWeight": 1.5,
+    "songSeenRatio": 0.8,
+    "discoveryBonus": 5,
+    "missedMustPenalty": 20,
+    "seenThreshold": 0.5
+  },
+  "shifts": { "countMax": 2, "deltas": [-5, 5, 10], "announceBefore": 20 },
+  "troubles": { "countWeights": [0.15, 0.45, 0.4], "maxPerCategory": 1, "interruptCap": 4 }
+}
